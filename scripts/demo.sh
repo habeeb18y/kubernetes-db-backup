@@ -2,10 +2,8 @@
 
 set -euo pipefail
 
-if [[ "$(kubectl config current-context)" != "minikube" ]]; then
-    echo "ERROR: Expected minikube context."
-    exit 1
-fi
+source "$(dirname "$0")/common.sh"
+require_context
 
 NS="db-backup"
 RUN_ID=$(date +%s)
@@ -13,6 +11,8 @@ JOB="recovery-demo-$RUN_ID"
 RESTORE_DB="recovery_demo_$RUN_ID"
 STUDENT1="Demo-A-$RUN_ID"
 STUDENT2="Demo-B-$RUN_ID"
+ROLL1="DEMO-A-$RUN_ID"
+ROLL2="DEMO-B-$RUN_ID"
 
 sql() {
     kubectl -n "$NS" exec deployment/postgres -- \
@@ -25,7 +25,14 @@ pause() {
 }
 
 TEMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TEMP_DIR"' EXIT
+
+cleanup() {
+    rm -rf "$TEMP_DIR"
+    # Only the recovery database created by this run.
+    sql postgres "DROP DATABASE IF EXISTS $RESTORE_DB;" > /dev/null 2>&1 || \
+        echo "WARNING: could not remove $RESTORE_DB"
+}
+trap cleanup EXIT
 
 echo "========== ORIGINAL DATABASE =========="
 
@@ -35,9 +42,9 @@ pause
 
 echo "========== INSERTING NEW RECORDS ======"
 
-sql projectdb "INSERT INTO students (name, course)
-VALUES ('$STUDENT1', 'Cyber Security'),
-       ('$STUDENT2', 'Artificial Intelligence');"
+sql projectdb "INSERT INTO students (roll_no, name, course)
+VALUES ('$ROLL1', '$STUDENT1', 'Cyber Security'),
+       ('$ROLL2', '$STUDENT2', 'Artificial Intelligence');"
 
 sql projectdb "SELECT * FROM students ORDER BY id;"
 
@@ -102,7 +109,7 @@ if [[ "$RECOVERED" == "2" ]]; then
     echo "======================================"
     echo " DATA RECOVERY TEST PASSED"
     echo " Both deleted records were recovered."
-    echo " Recovery database: $RESTORE_DB"
+    echo " Recovery database (removed on exit): $RESTORE_DB"
     echo "======================================"
 else
     echo "DATA RECOVERY TEST FAILED"
